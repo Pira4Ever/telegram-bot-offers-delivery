@@ -73,6 +73,10 @@ func main() {
 	scrapSaoVicente(client, queries)
 	log.Println("Enviando ofertas do Supermercados São Vicente")
 	sendMessages(bot)
+	log.Println("Extraindo ofertas do Tenda Atacadista")
+	scrapTenda(client, queries)
+	log.Println("Enviando ofertas do Tenda Atacadista")
+	sendMessages(bot)
 	queries.DeleteOld(context.Background())
 	reports(bot, queries)
 	log.Println("Enviando relatório semanal")
@@ -177,7 +181,7 @@ func sendMessages(bot *tgbotapi.BotAPI) {
 						count := 0
 						for _, img := range imgs {
 							count++
-							if !img.IsDir() && (strings.HasSuffix(img.Name(), ".png") || strings.HasSuffix(img.Name(), ".jpg")) {
+							if !img.IsDir() && (strings.HasSuffix(img.Name(), ".png") || strings.HasSuffix(img.Name(), ".jpg") || strings.HasSuffix(img.Name(), ".jpeg")) {
 								msg := tgbotapi.NewInputMediaPhoto(tgbotapi.FilePath(filepath.Join("tmp", file.Name(), timestamp.Name(), img.Name())))
 								mediaGroup = append(mediaGroup, msg)
 								if count%10 == 0 || count == len(imgs) {
@@ -191,8 +195,10 @@ func sendMessages(bot *tgbotapi.BotAPI) {
 			}
 		}
 	}
-	for _, msg := range sendPool {
-		bot.Send(msg)
+	if len(sendPool) > 1 {
+		for _, msg := range sendPool {
+			bot.Send(msg)
+		}
 	}
 
 	os.RemoveAll("tmp")
@@ -297,6 +303,7 @@ func scrapPagueMenos(client *http.Client, queries *db.Queries) {
 			} else if strings.Contains(href, "//io.convertiez.com.br") {
 				href = "https://" + href[2:]
 			}
+			href = strings.ReplaceAll(href, "///", "//")
 			existsDb, err := downloadFile("ofertas.pdf", href, client, queries, "Supermercados Pague Menos")
 			if err != nil {
 				log.Fatal(err)
@@ -368,12 +375,65 @@ func scrapSaoVicente(client *http.Client, queries *db.Queries) {
 	}
 }
 
+func scrapTenda(client *http.Client, queries *db.Queries) {
+	resp, err := client.Get("https://api.tendaatacado.com.br/api/public/branch/flyers?per_page=12")
+	if err != nil {
+		fmt.Println("Error making request:", err)
+		return
+	}
+	defer resp.Body.Close()
+
+	responseData, err := io.ReadAll(resp.Body)
+
+	if err != nil {
+		fmt.Println("Error while reading body")
+		return
+	}
+
+	var data map[string]interface{}
+
+	err = json.Unmarshal(responseData, &data)
+	if err != nil {
+		panic(err)
+	}
+
+	if items, ok := data["data"].([]interface{}); ok {
+		for i, item := range items {
+			if object, ok := item.(map[string]interface{}); ok {
+				timestamp := time.Now().Unix()
+				if branch, ok := object["branch"].(map[string]interface{}); ok {
+					if branch["name"].(string) == "Salto" {
+						if pages, ok := object["pages"].([]interface{}); ok {
+							for j, page := range pages {
+								if pageObj, ok := page.(map[string]interface{}); ok {
+									imageUrl := pageObj["image"].(string)
+									downloadFile(filepath.Join(strconv.Itoa(int(timestamp)), fmt.Sprintf("%d-%d.jpeg", i, j)), imageUrl, client, queries, "Tenda Atacadista")
+								}
+							}
+						}
+						break
+					}
+				}
+			}
+		}
+	}
+}
+
 func downloadFile(filename string, url string, client *http.Client, queries *db.Queries, mercado string) (bool, error) {
 	pathMercado := filepath.Join("tmp", mercado)
 	err := os.MkdirAll(pathMercado, 0755)
 	if err != nil {
 		return false, err
 	}
+
+	if strings.Contains(filename, "/") {
+		pathTimestamp := filepath.Join(pathMercado, strings.Split(filename, "/")[0])
+		err := os.MkdirAll(pathTimestamp, 0755)
+		if err != nil {
+			return false, err
+		}
+	}
+
 	resp, err := client.Get(url)
 	if err != nil {
 		return false, err
@@ -400,6 +460,7 @@ func downloadFile(filename string, url string, client *http.Client, queries *db.
 		// Salva o conteúdo no arquivo
 		err = os.WriteFile(filepath.Join(pathMercado, filename), buf.Bytes(), 0644)
 		if err != nil {
+			log.Println(err)
 			return false, err
 		}
 
