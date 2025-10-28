@@ -9,6 +9,7 @@ This Go project scrapes promotional flyers (PDFs and images) from multiple super
   - **Supermercados Pague Menos**
   - **Delta Supermercados**
   - **Supermercados São Vicente**
+  - **Tenda Atacadista**
 - ✅ Detects whether an offer is new by hashing the PDF/image and checking it in a PostgreSQL database.
 - ✅ Converts PDFs into PNG images using `pdftoppm`.
 - ✅ Groups and sends up to 10 images per message to a Telegram channel.
