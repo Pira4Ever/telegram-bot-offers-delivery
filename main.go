@@ -300,8 +300,8 @@ func scrapPagueMenos(client *http.Client, queries *db.Queries) {
 		if exists {
 			if !strings.Contains(href, "superpaguemenos.com.br") && !strings.Contains(href, "//io.convertiez.com.br") {
 				href = "https://www.superpaguemenos.com.br" + href
-			} else if strings.Contains(href, "//io.convertiez.com.br") {
-				href = "https://" + href[2:]
+			} else if strings.Contains(href, "io.convertiez.com.br") {
+				href = "https://io.convertiez.com.br/" + strings.Split(href, "io.convertiez.com.br/")[1]
 			}
 			href = strings.ReplaceAll(href, "///", "//")
 			existsDb, err := downloadFile("ofertas.pdf", href, client, queries, "Supermercados Pague Menos")
