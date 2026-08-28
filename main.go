@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"log"
 	"net/http"
@@ -256,7 +255,7 @@ func sendMessages(bot *tgbotapi.BotAPI) error {
 }
 
 func scrapRoldao(client *http.Client, queries *db.Queries) error {
-	resp, err := client.Get("https://roldao.com.br/ofertas-do-roldao")
+	resp, err := client.Get("https://roldao.com.br/ofertas")
 	if err != nil {
 		return fmt.Errorf("erro na requisição: %w", err)
 	}
@@ -266,90 +265,45 @@ func scrapRoldao(client *http.Client, queries *db.Queries) error {
 		return fmt.Errorf("erro ao ler HTML: %w", err)
 	}
 
-	doc.Find(".post-item.isotope-item.clearfix.post.type-post.status-publish.format-standard.has-post-thumbnail.hentry.category-ofertas.tag-diar.tag-ofertas.tag-pagar-barato.tag-pepsico.tag-preco-baixo.tag-quero-ofertas.tag-roldao.tag-seu-negocio.tag-sua-casa").Each(func(i int, s *goquery.Selection) {
-		selector, exists := s.Find("a").Attr("href")
+	doc.Find("#ofertasnow > div > div > div .jet-listing-grid__item[data-post-id]").Each(func(i int, s *goquery.Selection) {
+		postId, exists := s.Attr("data-post-id")
 		if !exists {
 			return
 		}
-		resp, err := client.Get(selector)
+
+		resp, err := client.PostForm("https://roldao.com.br/wp-admin/admin-ajax.php", url.Values{
+			"action":  {"elem_get_pdf_oferta_iframe"},
+			"post_id": {postId},
+		})
+
 		if err != nil {
-			log.Printf("Roldão: erro na requisição de %s: %v", selector, err)
+			log.Printf("Roldão: erro na requisição de %s: %v", postId, err)
 			return
 		}
 		defer resp.Body.Close()
-		doc, err := goquery.NewDocumentFromReader(resp.Body)
-		if err != nil {
-			log.Printf("Roldão: erro ao ler HTML: %v", err)
-			return
-		}
 
-		link, err := doc.Find("#real3d_flipbook_embed-js-extra").First().Html()
+		responseData, err := io.ReadAll(resp.Body)
 		if err != nil {
-			log.Printf("Roldão: erro ao extrair embed: %v", err)
-			return
+			log.Printf("Roldão: erro na requisição de %s: %v", postId, err)
 		}
-
-		link = html.UnescapeString(link)
-		link, err = url.QueryUnescape(link)
-		if err != nil {
-			log.Printf("Roldão: erro ao decodificar URL: %v", err)
-			return
-		}
-		link = strings.Replace(link, "/* <![CDATA[ */", "", 1)
-		link = strings.Replace(link, "/* ]]> */", "", 1)
-
-		parts := strings.Split(link, " = \"")
-		if len(parts) < 2 {
-			log.Printf("Roldão: formato inesperado do embed, pulando")
-			return
-		}
-		link = strings.TrimSpace(parts[1])
-		if len(link) < 2 {
-			log.Printf("Roldão: conteúdo do embed muito curto, pulando")
-			return
-		}
-		link = link[:len(link)-2]
-		link = strings.ReplaceAll(link, "\\", "")
 
 		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(link), &data); err != nil {
-			log.Printf("Roldão: erro ao decodificar JSON: %v", err)
-			return
+		if err := json.Unmarshal(responseData, &data); err != nil {
+			log.Printf("Roldão: erro na requisição de %s: %v", postId, err)
 		}
 
-		// Algumas ofertas trazem um PDF único (pdfUrl); outras já vêm com as
-		// páginas como imagens pré-renderizadas no array "pages" (sem pdfUrl).
-		if pdfURL, ok := data["pdfUrl"].(string); ok && pdfURL != "" {
-			existsDb, err := downloadFile("ofertas.pdf", pdfURL, client, queries, "Roldão Atacadista")
-			if err != nil {
-				log.Printf("Roldão: erro ao baixar arquivo: %v", err)
-				return
-			}
-			if !existsDb {
-				if err := pdfToImages("Roldão Atacadista"); err != nil {
-					log.Printf("Roldão: erro ao converter PDF: %v", err)
-				}
-			}
-			return
-		}
+		dataObj := data["data"].(map[string]interface{})
 
-		pages, ok := data["pages"].([]interface{})
-		if !ok || len(pages) == 0 {
-			log.Printf("Roldão: oferta sem pdfUrl e sem páginas, pulando")
+		pdfURL := dataObj["url"].(string)
+
+		existsDb, err := downloadFile("ofertas.pdf", pdfURL, client, queries, "Roldão Atacadista")
+		if err != nil {
+			log.Printf("Roldão: erro ao baixar arquivo: %v", err)
 			return
 		}
-		timestamp := time.Now().Unix()
-		for idx, p := range pages {
-			pageObj, ok := p.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			src, ok := pageObj["src"].(string)
-			if !ok || src == "" {
-				continue
-			}
-			if _, err := downloadFile(filepath.Join(strconv.Itoa(int(timestamp)), fmt.Sprintf("%d.jpg", idx)), encodeURL(src), client, queries, "Roldão Atacadista"); err != nil {
-				log.Printf("Roldão: erro ao baixar página %d: %v", idx, err)
+		if !existsDb {
+			if err := pdfToImages("Roldão Atacadista"); err != nil {
+				log.Printf("Roldão: erro ao converter PDF: %v", err)
 			}
 		}
 	})
