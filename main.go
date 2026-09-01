@@ -61,6 +61,7 @@ func main() {
 		{"Delta Atacadista", scrapDelta},
 		{"Supermercados São Vicente", scrapSaoVicente},
 		{"Tenda Atacadista", scrapTenda},
+		{"São Roque Supermercados", scrapSaoRoque},
 	}
 
 	for _, sc := range scrapers {
@@ -488,6 +489,30 @@ func scrapTenda(client *http.Client, queries *db.Queries) error {
 		}
 		break
 	}
+	return nil
+}
+
+func scrapSaoRoque(client *http.Client, queries *db.Queries) error {
+	resp, err := client.Get("https://www.smsr.com.br/sr/ofertas/")
+	if err != nil {
+		return fmt.Errorf("erro na requisição: %w", err)
+	}
+	defer resp.Body.Close()
+	doc, err := goquery.NewDocumentFromReader(resp.Body)
+	if err != nil {
+		return fmt.Errorf("erro ao ler HTML: %w", err)
+	}
+
+	doc.Find(".gallery-item a").Each(func(i int, s *goquery.Selection) {
+		href, exists := s.Attr("href")
+		if !exists {
+			return
+		}
+		if _, err := downloadFile(filepath.Join(strconv.Itoa(int(time.Now().Unix())), fmt.Sprintf("%d.jpeg", i)), href, client, queries, "São Roque Supermercados"); err != nil {
+			log.Printf("Tenda: erro ao baixar imagem: %v", err)
+		}
+	})
+
 	return nil
 }
 
