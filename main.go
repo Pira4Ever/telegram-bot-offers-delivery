@@ -26,6 +26,58 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+type MaxAtacadistaResponse struct {
+	Offers []MaxAtacadistaOffer `json:"offers"`
+}
+
+type MaxAtacadistaOffer struct {
+	Flyers []MaxAtacadistaFlyer `json:"flyer"`
+}
+
+type MaxAtacadistaFlyer struct {
+	Items []MaxAtacadistaItem `json:"item"`
+}
+
+type MaxAtacadistaItem struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Image    string `json:"image"`
+	IsCover  bool   `json:"isCover"`
+	Width    string `json:"width"`
+	Height   string `json:"height"`
+	Position string `json:"position"`
+}
+
+type TendaResponse struct {
+	Data []TendaData `json:"data"`
+}
+
+type TendaData struct {
+	Branch TendaBranch `json:"branch"`
+	Pages  []TendaPage `json:"pages"`
+}
+
+type TendaBranch struct {
+	ID   int    `json:"id"`
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+type TendaPage struct {
+	ID    int    `json:"id"`
+	Order int    `json:"order"`
+	Image string `json:"image"`
+}
+
+type RoldaoResponse struct {
+	Success bool       `json:"success"`
+	Data    RoldaoData `json:"data"`
+}
+
+type RoldaoData struct {
+	Url string `json:"url"`
+}
+
 func main() {
 	log.Println("Starting bot")
 	if err := os.MkdirAll("tmp", 0755); err != nil {
@@ -62,6 +114,7 @@ func main() {
 		{"Supermercados São Vicente", scrapSaoVicente},
 		{"Tenda Atacadista", scrapTenda},
 		{"São Roque Supermercados", scrapSaoRoque},
+		{"Max Atacadista", scrapMaxAtacadista},
 	}
 
 	for _, sc := range scrapers {
@@ -82,9 +135,6 @@ func main() {
 	}
 }
 
-// runScraper executa um scraper de forma isolada: qualquer erro retornado ou
-// pânico inesperado é registrado no terminal e a execução segue para o próximo
-// scraper, sem derrubar o programa.
 func runScraper(name string, fn func() error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -131,6 +181,7 @@ func reports(bot *tgbotapi.BotAPI, queries *db.Queries) error {
 		"Delta Supermercados":       0,
 		"Supermercados São Vicente": 0,
 		"Tenda Atacadista":          0,
+		"Max Atacadista":            0,
 	}
 
 	for _, tabloide := range tabloides {
@@ -173,9 +224,6 @@ func isImage(name string) bool {
 	return strings.HasSuffix(name, ".png") || strings.HasSuffix(name, ".jpg") || strings.HasSuffix(name, ".jpeg")
 }
 
-// encodeURL normaliza URLs que podem conter espaços ou outros caracteres não
-// codificados (ex.: nomes de pasta com espaços/parênteses) para um formato
-// aceito pelo http.Client.
 func encodeURL(raw string) string {
 	if u, err := url.Parse(raw); err == nil {
 		return u.String()
@@ -288,16 +336,12 @@ func scrapRoldao(client *http.Client, queries *db.Queries) error {
 			log.Printf("Roldão: erro na requisição de %s: %v", postId, err)
 		}
 
-		var data map[string]interface{}
+		var data RoldaoResponse
 		if err := json.Unmarshal(responseData, &data); err != nil {
 			log.Printf("Roldão: erro na requisição de %s: %v", postId, err)
 		}
 
-		dataObj := data["data"].(map[string]interface{})
-
-		pdfURL := dataObj["url"].(string)
-
-		existsDb, err := downloadFile("ofertas.pdf", pdfURL, client, queries, "Roldão Atacadista")
+		existsDb, err := downloadFile("ofertas.pdf", data.Data.Url, client, queries, "Roldão Atacadista")
 		if err != nil {
 			log.Printf("Roldão: erro ao baixar arquivo: %v", err)
 			return
@@ -338,7 +382,7 @@ func scrapPagueMenos(client *http.Client, queries *db.Queries) error {
 			continue
 		}
 
-		if !strings.Contains(href, "superpaguemenos.com.br") && !strings.Contains(href, "//io.convertiez.com.br") {
+		if !strings.Contains(href, "superpaguemenos.com.br") && !strings.Contains(href, "//io.convertiez.com.br") && !strings.Contains(href, "supermercadospaguemenos-my.sharepoint.com") {
 			href = "https://www.superpaguemenos.com.br" + href
 		} else if strings.Contains(href, "io.convertiez.com.br") {
 			parts := strings.Split(href, "io.convertiez.com.br/")
@@ -356,7 +400,7 @@ func scrapPagueMenos(client *http.Client, queries *db.Queries) error {
 		}
 		if !existsDb {
 			if err := pdfToImages("Supermercados Pague Menos"); err != nil {
-				log.Printf("Pague Menos: erro ao converter PDF: %v", err)
+				log.Printf("Pague Menos: erro ao converter PDF. URL: %s. Err: %v", href, err)
 			}
 		}
 	}
@@ -446,44 +490,19 @@ func scrapTenda(client *http.Client, queries *db.Queries) error {
 		return fmt.Errorf("erro ao ler resposta: %w", err)
 	}
 
-	var data map[string]interface{}
+	var data TendaResponse
 	if err := json.Unmarshal(responseData, &data); err != nil {
 		return fmt.Errorf("erro ao decodificar JSON: %w", err)
 	}
 
-	items, ok := data["data"].([]interface{})
-	if !ok {
-		return fmt.Errorf("campo 'data' ausente ou em formato inesperado")
-	}
-
-	for i, item := range items {
-		object, ok := item.(map[string]interface{})
-		if !ok {
-			continue
-		}
+	for i, item := range data.Data {
 		timestamp := time.Now().Unix()
-		branch, ok := object["branch"].(map[string]interface{})
-		if !ok {
+		branch := item.Branch
+		if branch.Name != "Salto" {
 			continue
 		}
-		name, ok := branch["name"].(string)
-		if !ok || name != "Salto" {
-			continue
-		}
-		pages, ok := object["pages"].([]interface{})
-		if !ok {
-			continue
-		}
-		for j, page := range pages {
-			pageObj, ok := page.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			imageURL, ok := pageObj["image"].(string)
-			if !ok {
-				continue
-			}
-			if _, err := downloadFile(filepath.Join(strconv.Itoa(int(timestamp)), fmt.Sprintf("%d-%d.jpeg", i, j)), imageURL, client, queries, "Tenda Atacadista"); err != nil {
+		for j, page := range item.Pages {
+			if _, err := downloadFile(filepath.Join(strconv.Itoa(int(timestamp)), fmt.Sprintf("%d-%d.jpeg", i, j)), page.Image, client, queries, "Tenda Atacadista"); err != nil {
 				log.Printf("Tenda: erro ao baixar imagem: %v", err)
 			}
 		}
@@ -513,6 +532,37 @@ func scrapSaoRoque(client *http.Client, queries *db.Queries) error {
 		}
 	})
 
+	return nil
+}
+
+func scrapMaxAtacadista(client *http.Client, queries *db.Queries) error {
+	resp, err := client.Get("https://institucional.supermuffato.com.br/webtools/services/api/sm-rds-ofertas.php?action=getOffers&store=177")
+	if err != nil {
+		return fmt.Errorf("erro na requisição: %w", err)
+	}
+
+	defer resp.Body.Close()
+	responseData, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("erro na leitura do body: %w", err)
+	}
+	var jsonResp MaxAtacadistaResponse
+	err = json.Unmarshal(responseData, &jsonResp)
+
+	if err != nil {
+		return fmt.Errorf("erro na desseralizacao: %w", err)
+	}
+	for i, offer := range jsonResp.Offers {
+		timestamp := time.Now().Unix()
+		if len(offer.Flyers) < 1 {
+			continue
+		}
+		for _, item := range offer.Flyers[0].Items {
+			if _, err := downloadFile(filepath.Join(strconv.Itoa(int(timestamp)), fmt.Sprintf("%d-%s.jpg", i, item.Position)), encodeURL("https:"+item.Image), client, queries, "Max Atacadista"); err != nil {
+				log.Printf("Max Atacadista: erro ao baixar imagem: %v", err)
+			}
+		}
+	}
 	return nil
 }
 

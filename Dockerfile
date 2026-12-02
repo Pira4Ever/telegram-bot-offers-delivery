@@ -1,4 +1,4 @@
-FROM golang:1.27.0-alpine AS builder
+FROM golang:1.27.4-alpine AS builder
 
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -8,7 +8,7 @@ COPY main.go ./
 
 RUN CGO_ENABLED=0 GOOS=linux go build -o mercado-telegram
 
-FROM alpine:3.24.1
+FROM alpine:3.24.4
 WORKDIR /app
 COPY --from=builder /app/mercado-telegram ./
 RUN apk add --no-cache ca-certificates poppler-utils
